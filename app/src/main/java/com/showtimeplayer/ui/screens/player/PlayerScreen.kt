@@ -98,7 +98,8 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
                 return@Column
             }
 
-            // Album art
+            val albumArtWidthFraction = if (uiState.presetName != null) 0.52f else 0.7f
+
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(uiState.currentTrack?.albumArtUri)
@@ -107,13 +108,13 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
                 contentDescription = "Album art",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .fillMaxWidth(0.7f)
+                    .fillMaxWidth(albumArtWidthFraction)
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(12.dp)),
                 loading = {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.7f)
+                            .fillMaxWidth(albumArtWidthFraction)
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center,
@@ -124,7 +125,7 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
                 error = {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.7f)
+                            .fillMaxWidth(albumArtWidthFraction)
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center,
@@ -151,7 +152,7 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Artist
             Text(
@@ -166,7 +167,7 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
 
             // Preset banner
             uiState.presetName?.let { presetName ->
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(20.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
@@ -208,7 +209,7 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             // Progress slider
             Slider(
@@ -253,17 +254,7 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
                 )
             }
 
-            // Count-in running indicator
-            if (uiState.isCountInActive) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Count-in running…",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             // Playback controls
             Row(
