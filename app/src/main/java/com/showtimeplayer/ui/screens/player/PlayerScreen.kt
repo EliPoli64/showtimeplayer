@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
@@ -377,7 +379,7 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
             onRateChange = viewModel::setPlaybackRate,
             onPitchChange = viewModel::setPitchSemitones,
             onLinkChange = viewModel::setPitchLinked,
-            onReset = viewModel::resetTuning,
+            onReset = viewModel::resetTuningAndPersist,
             onDismiss = { showTuningDialog = false },
         )
     }
@@ -428,33 +430,67 @@ private fun TempoPitchDialog(
                     value = "${(state.playbackRate * 100).roundToInt()}%",
                     range = "${(MIN_PLAYBACK_RATE * 100).roundToInt()}–${(MAX_PLAYBACK_RATE * 100).roundToInt()}%",
                 )
-                Slider(
-                    value = state.playbackRate,
-                    onValueChange = onRateChange,
-                    valueRange = MIN_PLAYBACK_RATE..MAX_PLAYBACK_RATE,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            val speedPercent = (state.playbackRate * 100).roundToInt() - 1
+                            onRateChange((speedPercent / 100f).coerceIn(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE))
+                        },
+                        enabled = (state.playbackRate * 100).roundToInt() > (MIN_PLAYBACK_RATE * 100).roundToInt(),
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Decrease speed by 1%")
+                    }
+                    Slider(
+                        value = state.playbackRate,
+                        onValueChange = onRateChange,
+                        valueRange = MIN_PLAYBACK_RATE..MAX_PLAYBACK_RATE,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                    IconButton(
+                        onClick = {
+                            val speedPercent = (state.playbackRate * 100).roundToInt() + 1
+                            onRateChange((speedPercent / 100f).coerceIn(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE))
+                        },
+                        enabled = (state.playbackRate * 100).roundToInt() < (MAX_PLAYBACK_RATE * 100).roundToInt(),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Increase speed by 1%")
+                    }
+                }
 
                 SliderLabel(
                     label = "Pitch",
                     value = pitchLabel(state.pitchSemitones, state.isPitchLinked),
                     range = "-$MAX_PITCH_SEMITONES–+$MAX_PITCH_SEMITONES st",
                 )
-                Slider(
-                    value = state.pitchSemitones,
-                    onValueChange = onPitchChange,
-                    valueRange = -MAX_PITCH_SEMITONES.toFloat()..MAX_PITCH_SEMITONES.toFloat(),
-                    steps = if (state.isPitchLinked) 0 else MAX_PITCH_SEMITONES * 2 - 1,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { onPitchChange(state.pitchSemitones - 1f) },
+                        enabled = state.pitchSemitones > -MAX_PITCH_SEMITONES,
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Decrease pitch by 1 semitone")
+                    }
+                    Slider(
+                        value = state.pitchSemitones,
+                        onValueChange = onPitchChange,
+                        valueRange = -MAX_PITCH_SEMITONES.toFloat()..MAX_PITCH_SEMITONES.toFloat(),
+                        steps = if (state.isPitchLinked) 0 else MAX_PITCH_SEMITONES * 2 - 1,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                    IconButton(
+                        onClick = { onPitchChange(state.pitchSemitones + 1f) },
+                        enabled = state.pitchSemitones < MAX_PITCH_SEMITONES,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Increase pitch by 1 semitone")
+                    }
+                }
 
                 Text(
                     text = if (state.isPitchLinked) {

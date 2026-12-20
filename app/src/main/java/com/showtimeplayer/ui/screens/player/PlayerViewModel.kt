@@ -15,6 +15,7 @@ import androidx.media3.session.SessionToken
 import com.showtimeplayer.app.PracticeApplication
 import com.showtimeplayer.data.db.entity.MetronomeRegion
 import com.showtimeplayer.data.db.entity.TrackEntity
+import com.showtimeplayer.data.db.entity.TrackTuningEntity
 import com.showtimeplayer.data.preferences.SavedPlaybackState
 import com.showtimeplayer.data.repository.MetronomeLayerWithRegions
 import com.showtimeplayer.data.repository.PresetWithLayers
@@ -76,6 +77,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val metronomeEngine = app.metronomeEngine
     private val trackRepository = app.trackRepository
+    private val trackTuningRepository = app.trackTuningRepository
     private val playbackStatePreferences = app.playbackStatePreferences
     private val applicationScope = app.applicationScope
 
@@ -91,6 +93,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var activePlaybackRate: Float = 1.0f
     // Pitch offset (semitones) the linked sliders keep: pitch = anchor + 12*log2(rate).
     private var linkAnchorSemitones: Float = 0f
+    private var tuningRevision = 0
+    private var tuningTrackId: Long? = null
     private var activePresetTrack: TrackEntity? = null
     private var activePreset: PresetWithLayers? = null
     private var activeEnabledLayers: List<MetronomeLayerWithRegions> = emptyList()
@@ -192,6 +196,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         applyTuning()
+        persistTrackTuning(track.id)
 
         mediaController.setMediaItems(listOf(trackToMediaItem(track)), 0, 0L)
         mediaController.prepare()
@@ -356,6 +361,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         resetTuning()
 
         applyQueue(tracks, startIndex, 0L)
+        restoreTrackTuning(tracks[startIndex.coerceIn(0, tracks.lastIndex)])
 
         mediaController.prepare()
         mediaController.play()
@@ -417,8 +423,52 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         applyQueue(tracks, startIndex, saved.positionMs)
         resetTuning()
+        restoreTrackTuningFromDatabase(tracks[startIndex])
         mediaController.prepare()
         mediaController.pause()
+    }
+
+    private fun persistTrackTuning(trackId: Long? = _uiState.value.currentTrack?.id) {
+        val id = trackId ?: return
+        if (id <= 0L) return
+        val state = _uiState.value
+        val tuning = TrackTuningEntity(
+            trackId = id,
+            playbackRate = state.playbackRate,
+            pitchSemitones = state.pitchSemitones,
+            isPitchLinked = state.isPitchLinked,
+        )
+        if (_uiState.value.currentTrack?.id == id) tuningTrackId = id
+        applicationScope.launch { trackTuningRepository.save(tuning) }
+    }
+
+    private fun restoreTrackTuning(track: TrackEntity) {
+        viewModelScope.launch { restoreTrackTuningFromDatabase(track) }
+    }
+
+    private suspend fun restoreTrackTuningFromDatabase(track: TrackEntity) {
+        val revision = tuningRevision
+        val tuning = trackTuningRepository.getForTrack(track.id)
+        if (
+            _uiState.value.currentTrack?.id != track.id ||
+            activePreset != null ||
+            revision != tuningRevision
+        ) return
+
+        val rate = (tuning?.playbackRate ?: 1.0f).coerceIn(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE)
+        val pitch = (tuning?.pitchSemitones ?: 0f)
+            .coerceIn(-MAX_PITCH_SEMITONES.toFloat(), MAX_PITCH_SEMITONES.toFloat())
+        val linked = tuning?.isPitchLinked ?: false
+        tuningTrackId = track.id
+        linkAnchorSemitones = if (linked) pitch - semitonesForRate(rate) else 0f
+        _uiState.update {
+            it.copy(
+                playbackRate = rate,
+                pitchSemitones = pitch,
+                isPitchLinked = linked,
+            )
+        }
+        applyTuning()
     }
 
     /**
@@ -470,6 +520,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     /** Called when the UI goes to the background, the last reliable chance to record state. */
     fun onAppBackgrounded() {
         persistPlaybackState()
+        if (tuningTrackId == _uiState.value.currentTrack?.id) persistTrackTuning()
     }
 
     fun addToQueue(track: TrackEntity) {
@@ -591,14 +642,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setPitchLinked(linked: Boolean) {
         val state = _uiState.value
         if (state.isPitchLinked == linked) return
+        tuningRevision++
         if (linked) {
             // Anchor on the pitch that is already audible, so linking never changes the sound.
             linkAnchorSemitones = state.pitchSemitones - semitonesForRate(state.playbackRate)
         }
         _uiState.update { it.copy(isPitchLinked = linked) }
+        persistTrackTuning()
+    }
+
+    fun resetTuningAndPersist() {
+        resetTuning()
+        persistTrackTuning()
     }
 
     fun resetTuning() {
+        tuningRevision++
+        tuningTrackId = null
         linkAnchorSemitones = 0f
         val previousRate = _uiState.value.playbackRate
         _uiState.update { it.copy(playbackRate = 1.0f, pitchSemitones = 0f) }
@@ -607,6 +667,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun commitTuning(rate: Float, pitch: Float) {
+        tuningRevision++
         val state = _uiState.value
         val clampedRate = rate.coerceIn(MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE)
         val newPitch = if (state.isPitchLinked) {
@@ -619,6 +680,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(playbackRate = clampedRate, pitchSemitones = newPitch) }
         reanchorCountInClock(state.playbackRate, clampedRate)
         tuningChangeSignal.tryEmit(Unit)
+        persistTrackTuning()
     }
 
     private fun applyTuning() {
@@ -809,6 +871,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             syncQueueFromController()
             persistPlaybackState()
+            if (activePreset == null) {
+                _uiState.value.currentTrack?.let(::restoreTrackTuning)
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -822,6 +887,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         cancelMetronome()
         // Must snapshot the position before the controller goes away.
         persistPlaybackState()
+        if (tuningTrackId == _uiState.value.currentTrack?.id) persistTrackTuning()
         listener?.let { mediaController.removeListener(it) }
         mediaController.release()
         super.onCleared()

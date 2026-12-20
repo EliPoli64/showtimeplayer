@@ -54,7 +54,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the longer design spec.
 | Language | Kotlin 2.0.21, Java 17 |
 | UI | Jetpack Compose + Material 3 (Compose BOM 2024.12.01) |
 | Async | Kotlin Coroutines / Flow |
-| Persistence | Room 2.6.1 (`practice.db`, currently v6), DataStore Preferences |
+| Persistence | Room 2.6.1 (`practice.db`, currently v7), DataStore Preferences |
 | Playback | Media3 (ExoPlayer + `MediaSessionService`) 1.5.1 |
 | Images | Coil 2.6.0 |
 | Navigation | Navigation Compose 2.8.5 |
@@ -141,12 +141,14 @@ Room database `practice.db` (`PracticeDatabase`, `exportSchema = false`):
 - **`presets`**, per-song practice config: name, `playbackRate`,
   `pitchOffsetSemitones`, `pitchFollowsSpeed`, `loopStartMs`/`loopEndMs`,
   `songOffsetMs`.
+- **`track_tunings`**, per-song player speed, pitch, and link state, restored when that
+  track is played.
 - **`metronome_layers`**, up to 4 layers per preset (`presetId` FK, name, enabled,
   sort order).
 - **`metronome_regions`**, count-in blocks (`layerId` FK): `startMs`, bpm, time
   signature, count-in bars, volume.
 
-Foreign keys cascade on delete. Schema upgrades since v2 are real `Migration`s (2→3 … 5→6)
+Foreign keys cascade on delete. Schema upgrades since v2 are real `Migration`s (2→3 … 6→7)
 that preserve data; `fallbackToDestructiveMigration()` is only a last-resort fallback for
 unknown version gaps.
 

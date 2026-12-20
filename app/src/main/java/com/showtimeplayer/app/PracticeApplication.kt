@@ -4,6 +4,7 @@ import android.app.Application
 import com.showtimeplayer.data.db.PracticeDatabase
 import com.showtimeplayer.data.repository.PresetRepositoryImpl
 import com.showtimeplayer.data.repository.TrackRepositoryImpl
+import com.showtimeplayer.data.repository.TrackTuningRepository
 import com.showtimeplayer.data.preferences.PlaybackStatePreferences
 import com.showtimeplayer.data.scanner.FolderPreferences
 import com.showtimeplayer.data.scanner.MediaStoreScanner
@@ -44,5 +45,9 @@ class PracticeApplication : Application() {
             metronomeLayerDao = database.metronomeLayerDao(),
             metronomeRegionDao = database.metronomeRegionDao(),
         )
+    }
+
+    val trackTuningRepository: TrackTuningRepository by lazy {
+        TrackTuningRepository(database.trackTuningDao())
     }
 }

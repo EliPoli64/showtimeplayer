@@ -113,7 +113,7 @@ app/src/main/
 **Data**
 - Room is the single source of truth, exposed as `Flow`. DAOs in `data/db/dao/`,
   entities in `data/db/entity/`.
-- **Schema version is 6.** Known upgrades (2→3 … 5→6) are real data-preserving
+- **Schema version is 7.** Known upgrades (2→3 … 6→7) are real data-preserving
   `Migration`s in `PracticeDatabase.kt`. If you change the schema, **bump the version
   and add a `Migration`**; `fallbackToDestructiveMigration()` is only a last resort
   for unknown gaps. Don't silently bump without a migration.

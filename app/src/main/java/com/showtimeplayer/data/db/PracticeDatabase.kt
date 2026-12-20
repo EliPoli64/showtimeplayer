@@ -10,10 +10,12 @@ import com.showtimeplayer.data.db.dao.MetronomeLayerDao
 import com.showtimeplayer.data.db.dao.MetronomeRegionDao
 import com.showtimeplayer.data.db.dao.PresetDao
 import com.showtimeplayer.data.db.dao.TrackDao
+import com.showtimeplayer.data.db.dao.TrackTuningDao
 import com.showtimeplayer.data.db.entity.MetronomeLayer
 import com.showtimeplayer.data.db.entity.MetronomeRegion
 import com.showtimeplayer.data.db.entity.PresetEntity
 import com.showtimeplayer.data.db.entity.TrackEntity
+import com.showtimeplayer.data.db.entity.TrackTuningEntity
 
 @Database(
     entities = [
@@ -21,8 +23,9 @@ import com.showtimeplayer.data.db.entity.TrackEntity
         PresetEntity::class,
         MetronomeLayer::class,
         MetronomeRegion::class,
+        TrackTuningEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class PracticeDatabase : RoomDatabase() {
@@ -33,6 +36,8 @@ abstract class PracticeDatabase : RoomDatabase() {
     abstract fun metronomeLayerDao(): MetronomeLayerDao
 
     abstract fun metronomeRegionDao(): MetronomeRegionDao
+
+    abstract fun trackTuningDao(): TrackTuningDao
 
     companion object {
         @Volatile
@@ -139,13 +144,31 @@ abstract class PracticeDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `track_tunings` (
+                        `trackId` INTEGER NOT NULL,
+                        `playbackRate` REAL NOT NULL,
+                        `pitchSemitones` REAL NOT NULL,
+                        `isPitchLinked` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackId`),
+                        FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): PracticeDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     PracticeDatabase::class.java,
                     "practice.db",
-                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     // Last resort only for unknown version gaps; known upgrades above preserve data.
                     .fallbackToDestructiveMigration()
                     .build().also { INSTANCE = it }
