@@ -87,23 +87,28 @@ class MetronomeEngine {
         timeSigNum: Int,
         countInBars: Int,
         volume: Float,
+        firstBeatIndex: Int = 0,
     ): FloatArray {
         if (sampleRate <= 0 || bpm <= 0 || timeSigNum <= 0 || countInBars <= 0) {
             return FloatArray(0)
         }
         val numClicks = countInBars * timeSigNum
+        val firstClick = firstBeatIndex.coerceIn(0, numClicks)
+        val remainingClicks = numClicks - firstClick
+        if (remainingClicks == 0) return FloatArray(0)
+
         val beatIntervalMs = 60_000.0 / bpm
         val spacing = (beatIntervalMs / playbackRate * sampleRate / 1000.0).toInt().coerceAtLeast(1)
         val tailSamples = sampleRate / 30
-        val length = numClicks * spacing + tailSamples
-        val out = FloatArray(length)
-        for (k in 0 until numClicks) {
-            val accent = k % timeSigNum == 0
+        val out = FloatArray(remainingClicks * spacing + tailSamples)
+        for (clickOffset in 0 until remainingClicks) {
+            val beatIndex = firstClick + clickOffset
+            val accent = beatIndex % timeSigNum == 0
             val freq = if (accent) 1000.0 else 800.0
             val amp = (if (accent) 0.8 else 0.4) * volume
             val durationMs = if (accent) 35 else 25
             val clickSamples = (durationMs * sampleRate / 1000.0).toInt()
-            val start = k * spacing
+            val start = clickOffset * spacing
             for (i in 0 until clickSamples) {
                 val idx = start + i
                 if (idx >= out.size) break

@@ -159,8 +159,8 @@ unknown version gaps.
 
 The metronome does not use per-click `AudioTrack`s. `AudioEngineNative.cpp` opens a
 shared stereo-float Oboe output stream at the device-selected sample rate. During a preset,
-the stream remains running and renders silence between clicks, so the Bluetooth route stays
-warm. Count-ins are **pre-rendered PCM clips** (`RenderedClip`) scheduled against the engine's
+the stream remains running with a very low-level noise floor between clicks, so the Bluetooth
+route is less likely to gate or power down. Count-ins are **pre-rendered PCM clips** (`RenderedClip`) scheduled against the engine's
 sample counter. The app uses reported output latency plus a user adjustment in Settings to
 align clicks with the song. Click envelopes are 25–35 ms to survive Bluetooth codecs more
 reliably. Streams/clips can be added/updated/removed while the audio callback runs; access is

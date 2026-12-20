@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -54,6 +55,7 @@ const val MAX_VOLUME = 2.0f
 
 // Bounds combined output-latency reporting and the user's timing calibration.
 const val MAX_CLICK_LEAD_MS = 500L
+const val BEAT_SEEK_SNAP_TOLERANCE_MS = 20.0
 
 data class SongSettingsState(
     val playbackRate: Float = 1.0f,
@@ -809,13 +811,26 @@ class PresetsViewModel(
         for (layer in enabledLayers) {
             for (region in layer.regions) {
                 if (region.bpm <= 0 || region.countInBars <= 0 || region.timeSignatureNum <= 0) continue
-                val beatMs = 60_000.0 / region.bpm
-                val countInDurationMs = region.countInBars * beatMs * region.timeSignatureNum
-                val startTimeline = region.startMs - countInDurationMs.toLong() - leadMs
-                // Engine sample counter for a future media-time position, at current rate.
-                val futureWallMs = (startTimeline - timelineBase) / rate
-                val startSample = sampleBase + (futureWallMs * sr / 1000.0).toLong()
+                if (timelineBase >= region.startMs) continue
 
+                val beatMs = 60_000.0 / region.bpm
+                val totalBeats = region.countInBars * region.timeSignatureNum
+                val countInDurationMs = totalBeats * beatMs
+                val countInStartMs = region.startMs - countInDurationMs
+                val elapsedFromCountInStartMs = timelineBase - countInStartMs
+                val beatPosition = elapsedFromCountInStartMs / beatMs
+                val nearestBeat = beatPosition.roundToInt()
+                val firstBeatIndex = when {
+                    elapsedFromCountInStartMs <= 0L -> 0
+                    abs(beatPosition - nearestBeat) * beatMs <= BEAT_SEEK_SNAP_TOLERANCE_MS -> nearestBeat
+                    else -> ceil(beatPosition).toInt()
+                }.coerceIn(0, totalBeats)
+                if (firstBeatIndex >= totalBeats) continue
+
+                val nextBeatTimelineMs = (countInStartMs + firstBeatIndex * beatMs).toLong()
+                val scheduledTimelineMs = (nextBeatTimelineMs - leadMs).coerceAtLeast(timelineBase)
+                val futureWallMs = (scheduledTimelineMs - timelineBase) / rate
+                val startSample = sampleBase + (futureWallMs * sr / 1000.0).toLong()
                 val clip = metronomeEngine.renderCountInClip(
                     sampleRate = sr,
                     playbackRate = rate,
@@ -823,6 +838,7 @@ class PresetsViewModel(
                     timeSigNum = region.timeSignatureNum,
                     countInBars = region.countInBars,
                     volume = region.volume,
+                    firstBeatIndex = firstBeatIndex,
                 )
                 if (clip.isNotEmpty()) {
                     val id = region.id.toInt()

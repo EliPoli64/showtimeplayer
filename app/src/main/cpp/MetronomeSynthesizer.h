@@ -151,9 +151,11 @@ public:
 
     void render(float* output, int numFrames, int channelCount) {
         std::lock_guard<std::mutex> lock(mtx);
-        // Zero output buffer
-        for (int i = 0; i < numFrames * channelCount; ++i) {
-            output[i] = 0.0f;
+        for (int frame = 0; frame < numFrames; ++frame) {
+            const float floor = nextNoiseSample() * NOISE_FLOOR_AMPLITUDE;
+            for (int channel = 0; channel < channelCount; ++channel) {
+                output[frame * channelCount + channel] = floor;
+            }
         }
 
         // Mix pre-rendered clips sample-accurately.
@@ -194,6 +196,16 @@ private:
     std::mutex mtx;
     int sampleRate = DEFAULT_SAMPLE_RATE;
     int64_t renderSample = 0;
+    uint32_t noiseState = 0x6D2B79F5u;
+
+    static constexpr float NOISE_FLOOR_AMPLITUDE = 0.001f;
+
+    float nextNoiseSample() {
+        noiseState ^= noiseState << 13;
+        noiseState ^= noiseState >> 17;
+        noiseState ^= noiseState << 5;
+        return static_cast<float>(static_cast<double>(noiseState) / 4294967295.0 * 2.0 - 1.0);
+    }
 
     void removeClipLocked(int id) {
         clips.erase(
