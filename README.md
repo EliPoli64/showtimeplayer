@@ -44,6 +44,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the longer design spec.
 
 **Settings**
 - Manage the folders that get scanned.
+- Calibrate metronome click timing for Bluetooth output.
 
 ---
 
@@ -157,13 +158,13 @@ unknown version gaps.
 ## Native audio engine
 
 The metronome does not use per-click `AudioTrack`s. `AudioEngineNative.cpp` opens a
-low-latency Oboe output stream (44.1 kHz, stereo float). `MetronomeSynthesizer` mixes
-count-ins as **pre-rendered PCM clips** (`RenderedClip`) positioned sample-accurately by
-the engine's audio sample counter, with live oscillator streams kept as a fallback. The
-mix passes through a soft-clip limiter so per-click volume up to 200% gets louder without
-hard clipping. Streams/clips can be added/updated/removed while the audio callback runs;
-access is guarded by a mutex. Kotlin talks to it through `NativeOboeEngine` ->
-`MetronomeEngine`.
+shared stereo-float Oboe output stream at the device-selected sample rate. During a preset,
+the stream remains running and renders silence between clicks, so the Bluetooth route stays
+warm. Count-ins are **pre-rendered PCM clips** (`RenderedClip`) scheduled against the engine's
+sample counter. The app uses reported output latency plus a user adjustment in Settings to
+align clicks with the song. Click envelopes are 25–35 ms to survive Bluetooth codecs more
+reliably. Streams/clips can be added/updated/removed while the audio callback runs; access is
+guarded by a mutex. Kotlin talks to it through `NativeOboeEngine` -> `MetronomeEngine`.
 
 Song playback uses ExoPlayer. Pitch shifting and speed use ExoPlayer's built-in
 time-stretch/pitch (Sonic); `PitchSpeedProcessor.cpp` is a placeholder for an optional

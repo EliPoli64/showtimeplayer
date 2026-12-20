@@ -6,6 +6,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.showtimeplayer.data.preferences.AudioPreferences
 import com.showtimeplayer.data.repository.TrackRepositoryImpl
 import com.showtimeplayer.data.scanner.FolderPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,27 +25,43 @@ data class SettingsUiState(
     val folders: List<FolderEntry> = emptyList(),
     val isScanning: Boolean = false,
     val scanResultMessage: String? = null,
+    val metronomeLatencyAdjustmentMs: Int = 0,
 )
 
 class SettingsViewModel(
     private val application: Application,
     private val folderPreferences: FolderPreferences,
     private val trackRepository: TrackRepositoryImpl,
+    private val audioPreferences: AudioPreferences,
 ) : ViewModel() {
 
     private val isScanning = MutableStateFlow(false)
     private val scanResultMessage = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<SettingsUiState> =
-        combine(folderPreferences.folders, isScanning, scanResultMessage) { uris, scanning, message ->
+        combine(
+            folderPreferences.folders,
+            isScanning,
+            scanResultMessage,
+            audioPreferences.metronomeLatencyAdjustmentMs,
+        ) { uris, scanning, message, latencyAdjustment ->
             val entries = uris.map { uri ->
                 FolderEntry(
                     uri = uri,
                     name = resolveFolderName(uri),
                 )
             }
-            SettingsUiState(folders = entries, isScanning = scanning, scanResultMessage = message)
+            SettingsUiState(
+                folders = entries,
+                isScanning = scanning,
+                scanResultMessage = message,
+                metronomeLatencyAdjustmentMs = latencyAdjustment,
+            )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
+
+    fun setMetronomeLatencyAdjustment(ms: Int) {
+        viewModelScope.launch { audioPreferences.setMetronomeLatencyAdjustmentMs(ms) }
+    }
 
     fun addFolder(uri: String) {
         viewModelScope.launch {
@@ -88,10 +105,11 @@ class SettingsViewModel(
         private val application: Application,
         private val folderPreferences: FolderPreferences,
         private val trackRepository: TrackRepositoryImpl,
+        private val audioPreferences: AudioPreferences,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsViewModel(application, folderPreferences, trackRepository) as T
+            return SettingsViewModel(application, folderPreferences, trackRepository, audioPreferences) as T
         }
     }
 }

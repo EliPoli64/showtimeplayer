@@ -231,7 +231,7 @@ private:
             if (s.clickSamplesRemaining > 0) {
                 double t = static_cast<double>(s.clickTotalSamples - s.clickSamplesRemaining)
                            / sampleRate;
-                double envelope = std::exp(-t * 200.0);
+                double envelope = std::exp(-t * 120.0);
                 sample = static_cast<float>(
                     std::sin(s.phase) * s.amplitude * envelope
                 );
@@ -256,7 +256,7 @@ private:
         s.phase = 0.0;
         s.phaseIncrement = (2.0 * M_PI * frequency) / sampleRate;
 
-        int durationMs = isAccent ? 20 : 14;
+        int durationMs = isAccent ? 35 : 25;
         s.clickTotalSamples = sampleRate * durationMs / 1000;
         s.clickSamplesRemaining = s.clickTotalSamples;
 

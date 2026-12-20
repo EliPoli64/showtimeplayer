@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
 
     private val settingsViewModel: SettingsViewModel by viewModels {
         val app = application as PracticeApplication
-        SettingsViewModel.Factory(app, app.folderPreferences, app.trackRepository)
+        SettingsViewModel.Factory(app, app.folderPreferences, app.trackRepository, app.audioPreferences)
     }
 
     private val playerViewModel: PlayerViewModel by viewModels {

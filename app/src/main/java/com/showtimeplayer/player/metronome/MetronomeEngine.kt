@@ -12,7 +12,8 @@ data class MetronomeLayerConfig(
 
 class MetronomeEngine {
     private val nativeEngine = NativeOboeEngine()
-    private var isRunning = false
+    private var running = false
+    val isRunning: Boolean get() = running
     private var initialized = false
 
     fun initialize(): Boolean {
@@ -25,13 +26,13 @@ class MetronomeEngine {
         // Always (re)assert native start: it is cheap when already running, and it also
         // re-opens the stream if a device change stopped it. Track the result so a failed
         // open (e.g. transient route change) is retried on the next start().
-        isRunning = nativeEngine.start()
+        running = nativeEngine.start()
     }
 
     fun stop() {
-        if (isRunning) {
+        if (running) {
             nativeEngine.stop()
-            isRunning = false
+            running = false
         }
     }
 
@@ -100,14 +101,14 @@ class MetronomeEngine {
             val accent = k % timeSigNum == 0
             val freq = if (accent) 1000.0 else 800.0
             val amp = (if (accent) 0.8 else 0.4) * volume
-            val durationMs = if (accent) 20 else 14
+            val durationMs = if (accent) 35 else 25
             val clickSamples = (durationMs * sampleRate / 1000.0).toInt()
             val start = k * spacing
             for (i in 0 until clickSamples) {
                 val idx = start + i
                 if (idx >= out.size) break
                 val t = i.toDouble() / sampleRate
-                val envelope = Math.exp(-t * 200.0)
+                val envelope = Math.exp(-t * 120.0)
                 out[idx] += (Math.sin(2.0 * Math.PI * freq * t) * amp * envelope).toFloat()
             }
         }

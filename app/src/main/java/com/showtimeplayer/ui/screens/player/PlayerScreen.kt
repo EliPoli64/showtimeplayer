@@ -213,7 +213,7 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
             // Progress slider
             Slider(
                 value = if (uiState.durationMs > 0) {
-                    uiState.positionMs.toFloat() / uiState.durationMs.toFloat()
+                    (uiState.positionMs.toFloat() / uiState.durationMs.toFloat()).coerceIn(0f, 1f)
                 } else {
                     0f
                 },
@@ -232,17 +232,19 @@ fun PlayerScreen(viewModel: PlayerViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                val positionText = if (uiState.isCountInActive && uiState.positionMs < uiState.beat1Ms) {
-                    val remaining = uiState.beat1Ms - uiState.positionMs
-                    "-%d:%02d".format(remaining / 60000, (remaining / 1000) % 60)
+                val positionText = if (uiState.positionMs < 0L) {
+                    "-${(-uiState.positionMs).formatDurationMs()}"
                 } else {
                     uiState.positionMs.formatDurationMs()
                 }
                 Text(
                     text = positionText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (uiState.isCountInActive) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (uiState.positionMs < 0L || uiState.isCountInActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
                 Text(
                     text = uiState.durationMs.formatDurationMs(),

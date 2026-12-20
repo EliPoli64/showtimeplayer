@@ -56,7 +56,6 @@ data class PlayerUiState(
     val queue: List<TrackEntity> = emptyList(),
     val currentQueueIndex: Int = -1,
     val isCountInActive: Boolean = false,
-    val beat1Ms: Long = 0L,
     val presetName: String? = null,
     val presetSummary: String? = null,
     val playbackRate: Float = 1.0f,
@@ -79,10 +78,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val trackRepository = app.trackRepository
     private val trackTuningRepository = app.trackTuningRepository
     private val playbackStatePreferences = app.playbackStatePreferences
+    private val audioPreferences = app.audioPreferences
     private val applicationScope = app.applicationScope
 
     private val queueTracks = mutableListOf<TrackEntity>()
-    private val metronomeJobs = mutableListOf<Job>()
     private var countInJob: Job? = null
     private var songStartTimeNs: Long = 0L
     private var isCountInActive: Boolean = false
@@ -97,6 +96,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var tuningTrackId: Long? = null
     private var activePresetTrack: TrackEntity? = null
     private var activePreset: PresetWithLayers? = null
+    private var presetSongStartMs = 0L
+    private var presetCountInDurationMs = 0L
     private var activeEnabledLayers: List<MetronomeLayerWithRegions> = emptyList()
     // Media position at which the current count-in sequence began, so seeking re-syncs
     // the metronome ("load on beat") instead of losing it.
@@ -150,15 +151,40 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playWithLayers(track: TrackEntity, presetWithLayers: PresetWithLayers) {
-        cancelMetronome()
+        startPresetPlayback(track, presetWithLayers, keepMetronomeWarm = false)
+    }
+
+    private fun restartActivePresetFromBeginning() {
+        val track = activePresetTrack ?: return
+        val preset = activePreset ?: return
+        startPresetPlayback(track, preset, keepMetronomeWarm = true)
+    }
+
+    private fun startPresetPlayback(
+        track: TrackEntity,
+        presetWithLayers: PresetWithLayers,
+        keepMetronomeWarm: Boolean,
+    ) {
+        cancelMetronome(stopEngine = !keepMetronomeWarm)
         isCountInActive = false
         isPaused = false
         pauseAccumulatedNs = 0L
+        songStartTimeNs = 0L
+        presetSongStartMs = 0L
+        presetCountInDurationMs = 0L
 
         if (!::mediaController.isInitialized) return
 
         val enabledLayers = presetWithLayers.layers.filter { it.layer.enabled && it.regions.isNotEmpty() }
         val songOffsetMs = presetWithLayers.preset.songOffsetMs.coerceAtLeast(0L)
+        val firstCountIn = enabledLayers.flatMap { it.regions }
+            .filter { it.countInBars > 0 && it.bpm > 0 && it.timeSignatureNum > 0 }
+            .minByOrNull { it.startMs }
+        val leadingDownbeat = firstCountIn?.startMs?.coerceAtLeast(0L) ?: 0L
+        presetCountInDurationMs = firstCountIn?.let {
+            (it.countInBars * it.timeSignatureNum * 60_000.0 / it.bpm).toLong()
+        } ?: 0L
+        presetSongStartMs = maxOf(songOffsetMs, leadingDownbeat, presetCountInDurationMs)
 
         val preset = presetWithLayers.preset
         activeEnabledLayers = enabledLayers
@@ -166,7 +192,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         activePresetTrack = track
         activePreset = presetWithLayers
 
-        // Stop any current playback and clear the queue so the preset plays on its own.
+        mediaController.pause()
         mediaController.stop()
         queueTracks.clear()
         queueTracks.add(track)
@@ -183,6 +209,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 error = null,
                 queue = listOf(track),
                 currentQueueIndex = 0,
+                positionMs = -minOf(presetSongStartMs, presetCountInDurationMs),
                 isCountInActive = false,
                 presetName = preset.name,
                 presetSummary = presetSummary(preset),
@@ -200,6 +227,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         mediaController.setMediaItems(listOf(trackToMediaItem(track)), 0, 0L)
         mediaController.prepare()
+        mediaController.pause()
 
         if (enabledLayers.isEmpty() && songOffsetMs <= 0) {
             mediaController.play()
@@ -215,13 +243,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
             // Start the song audio after any leading count-in, so the sequence plays
             // count-in first, then the track (not the track overlapping the count-in).
-            val leadingDownbeat = activeEnabledLayers.flatMap { it.regions }
-                .filter { it.countInBars > 0 && it.bpm > 0 }
-                .minOfOrNull { it.startMs }
-                ?: 0L
-            val effectiveSongStart = maxOf(songOffsetMs, leadingDownbeat)
-            if (effectiveSongStart > 0) {
-                preciseDelay(effectiveSongStart)
+            if (presetSongStartMs > 0) {
+                preciseDelay(presetSongStartMs)
             }
             if (!isPaused) {
                 mediaController.play()
@@ -229,55 +252,55 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // Anchors the count-in/click scheduling at the current media position (`seekBaseMs`)
-    // and fires the pre-rendered clips for regions ahead of it.
-    private fun startCountInScheduling() {
-        songStartTimeNs = System.nanoTime()
-        lastResumeNs = songStartTimeNs
-        isCountInActive = activeEnabledLayers.isNotEmpty()
+    private suspend fun startCountInScheduling() {
+        val countInRegions = activeEnabledLayers.flatMap { it.regions }
+            .filter { it.bpm > 0 && it.countInBars > 0 && it.timeSignatureNum > 0 }
+        isCountInActive = countInRegions.isNotEmpty()
         _uiState.update { it.copy(isCountInActive = isCountInActive) }
 
-        metronomeEngine.start()
-
-        var earliestBeat1Ms = Long.MAX_VALUE
-        for (layerWithRegions in activeEnabledLayers) {
-            for (region in layerWithRegions.regions) {
-                val job = viewModelScope.launch { scheduleRegion(layerWithRegions, region) }
-                metronomeJobs.add(job)
-                if (region.countInBars > 0 && region.bpm > 0 && region.startMs < earliestBeat1Ms) {
-                    earliestBeat1Ms = region.startMs
-                }
-            }
-        }
-
-        if (earliestBeat1Ms == Long.MAX_VALUE) {
-            isCountInActive = false
-            _uiState.update { it.copy(isCountInActive = false) }
+        val manualAdjustmentMs = if (isCountInActive) {
+            audioPreferences.metronomeLatencyAdjustmentMs.first()
         } else {
-            _uiState.update { it.copy(beat1Ms = earliestBeat1Ms) }
+            0
+        }
+        val sampleRate: Int
+        val sampleBase: Long
+        if (isCountInActive) {
+            val streamWasRunning = metronomeEngine.isRunning
+            metronomeEngine.start()
+            if (!streamWasRunning) delay(BLUETOOTH_STREAM_WARMUP_MS)
+            sampleRate = metronomeEngine.sampleRate().takeIf { it > 0 } ?: 44100
+            sampleBase = metronomeEngine.sampleCount()
+        } else {
+            sampleRate = metronomeEngine.sampleRate().takeIf { it > 0 } ?: 44100
+            sampleBase = 0L
+        }
+        songStartTimeNs = System.nanoTime()
+        lastResumeNs = songStartTimeNs
+
+        if (!isCountInActive) return
+        val leadMs = (metronomeEngine.latencyMs().toLong() + manualAdjustmentMs)
+            .coerceIn(-MAX_CLICK_LEAD_MS, MAX_CLICK_LEAD_MS)
+        for (region in countInRegions) {
+            scheduleRegion(region, sampleBase, sampleRate, leadMs)
         }
     }
 
-    private suspend fun scheduleRegion(
-        layerWithRegions: MetronomeLayerWithRegions,
+    private fun scheduleRegion(
         region: MetronomeRegion,
+        sampleBase: Long,
+        sampleRate: Int,
+        leadMs: Long,
     ) {
-        if (region.bpm <= 0 || region.countInBars <= 0 || region.timeSignatureNum <= 0) return
-
-        val beatIntervalMs = 60_000.0 / region.bpm
-        val countInDurationMs = (region.countInBars * beatIntervalMs * region.timeSignatureNum).toLong()
-        // Start early by the stream's output latency so the clicks are *heard* on the beat
-        // (matters most on Bluetooth).
-        val leadMs = metronomeEngine.latencyMs().toLong().coerceIn(0L, MAX_CLICK_LEAD_MS)
-        // Schedule relative to the position we started from, so count-ins re-sync on seek.
-        val countInStartMs = (region.startMs - seekBaseMs - countInDurationMs - leadMs)
+        val countInDurationMs = (
+            region.countInBars * 60_000.0 * region.timeSignatureNum / region.bpm
+        ).toLong()
+        val startMediaMs = (region.startMs - seekBaseMs - countInDurationMs - leadMs)
             .coerceAtLeast(0L)
-
-        preciseDelay(countInStartMs)
-
-        val sr = metronomeEngine.sampleRate().takeIf { it > 0 } ?: 44100
+        val startWallMs = startMediaMs / activePlaybackRate
+        val startSample = sampleBase + (startWallMs * sampleRate / 1000.0).toLong()
         val clip = metronomeEngine.renderCountInClip(
-            sampleRate = sr,
+            sampleRate = sampleRate,
             playbackRate = activePlaybackRate,
             bpm = region.bpm,
             timeSigNum = region.timeSignatureNum,
@@ -286,8 +309,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
         if (clip.isNotEmpty()) {
             val id = region.id.toInt()
-            // Starts immediately; the clip is pre-rendered to span exactly the count-in.
-            metronomeEngine.addClip(id, clip, metronomeEngine.sampleCount(), 1.0f)
+            metronomeEngine.addClip(id, clip, startSample, 1.0f)
             metronomeActiveStreams.add(id)
         }
     }
@@ -307,21 +329,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val elapsed = elapsedMsSinceStart()
             val remaining = targetMs - elapsed
             if (remaining <= 0) break
-            delay(remaining.coerceAtMost(50))
+            delay(remaining.coerceAtMost(10))
         }
     }
 
-    private fun cancelMetronome() {
+    private fun cancelMetronome(stopEngine: Boolean = true) {
         countInJob?.cancel()
         countInJob = null
         isCountInActive = false
-        metronomeJobs.forEach { it.cancel() }
-        metronomeJobs.clear()
         for (id in metronomeActiveStreams) {
             metronomeEngine.removeClip(id)
         }
         metronomeActiveStreams.clear()
-        metronomeEngine.stop()
+        if (stopEngine) metronomeEngine.stop()
     }
 
     private suspend fun awaitReady(timeoutMs: Long = 5000): Boolean {
@@ -730,16 +750,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun skipToPrevious() {
-        if (!::mediaController.isInitialized) return
+        if (!::mediaController.isInitialized || mediaController.mediaItemCount == 0) return
         val preset = activePreset
         val track = activePresetTrack
         if (preset != null && track != null) {
-            // Pause the song, then replay the whole preset sequence (count-in first, then track).
-            mediaController.pause()
-            playWithLayers(track, preset)
-        } else {
-            mediaController.seekToPrevious()
+            restartActivePresetFromBeginning()
+            return
         }
+
+        val currentIndex = mediaController.currentMediaItemIndex
+        val currentPositionMs = mediaController.currentPosition.coerceAtLeast(0L)
+        if (currentPositionMs < PREVIOUS_TRACK_GRACE_MS && currentIndex > 0) {
+            mediaController.seekTo(currentIndex - 1, 0L)
+        } else {
+            mediaController.seekTo(0L)
+        }
+        _uiState.update { it.copy(positionMs = 0L) }
     }
 
     fun skipToNext() {
@@ -800,17 +826,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun startProgressUpdates() {
         viewModelScope.launch {
             while (true) {
-                if (isCountInActive && !isPaused && songStartTimeNs > 0) {
-                    val elapsedNs = System.nanoTime() - songStartTimeNs - pauseAccumulatedNs
-                    val pos = (elapsedNs / 1_000_000).coerceAtLeast(0)
-                    _uiState.update {
-                        it.copy(
-                            positionMs = pos,
-                            isPlaying = true,
-                            isBuffering = false,
-                        )
-                    }
-                } else if (::mediaController.isInitialized && mediaController.isPlaying) {
+                if (::mediaController.isInitialized && mediaController.isPlaying) {
                     _uiState.update {
                         it.copy(
                             positionMs = max(0, mediaController.currentPosition),
@@ -819,12 +835,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                             isBuffering = false,
                         )
                     }
+                    progressTicks++
                     // onCleared() is not reliable when the process is killed, so checkpoint
                     // the position periodically while playing.
-                    progressTicks++
                     if (progressTicks >= TICKS_PER_CHECKPOINT) {
                         progressTicks = 0
                         persistPlaybackState()
+                    }
+                } else if (
+                    activePreset != null &&
+                    !isPaused &&
+                    songStartTimeNs > 0L &&
+                    ::mediaController.isInitialized &&
+                    mediaController.playbackState != Player.STATE_ENDED
+                ) {
+                    val elapsedMs = elapsedMsSinceStart()
+                    val remainingMs = (presetSongStartMs - elapsedMs).coerceAtLeast(0L)
+                    val countInPositionMs = if (presetCountInDurationMs > 0L) {
+                        -minOf(remainingMs, presetCountInDurationMs)
+                    } else {
+                        0L
+                    }
+                    _uiState.update {
+                        it.copy(
+                            positionMs = countInPositionMs,
+                            durationMs = max(0, mediaController.duration),
+                            isPlaying = isCountInActive,
+                            isBuffering = false,
+                        )
                     }
                 }
                 delay(200)
@@ -894,6 +932,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private companion object {
+        const val PREVIOUS_TRACK_GRACE_MS = 5_000L
+        const val BLUETOOTH_STREAM_WARMUP_MS = 200L
         // 200ms progress tick x 25 ~= a checkpoint every 5 seconds while playing.
         const val TICKS_PER_CHECKPOINT = 25
     }

@@ -5,6 +5,7 @@ import com.showtimeplayer.data.db.PracticeDatabase
 import com.showtimeplayer.data.repository.PresetRepositoryImpl
 import com.showtimeplayer.data.repository.TrackRepositoryImpl
 import com.showtimeplayer.data.repository.TrackTuningRepository
+import com.showtimeplayer.data.preferences.AudioPreferences
 import com.showtimeplayer.data.preferences.PlaybackStatePreferences
 import com.showtimeplayer.data.scanner.FolderPreferences
 import com.showtimeplayer.data.scanner.MediaStoreScanner
@@ -28,6 +29,8 @@ class PracticeApplication : Application() {
     val playbackStatePreferences: PlaybackStatePreferences by lazy {
         PlaybackStatePreferences(this)
     }
+
+    val audioPreferences: AudioPreferences by lazy { AudioPreferences(this) }
 
     val metronomeEngine: MetronomeEngine by lazy { MetronomeEngine() }
 

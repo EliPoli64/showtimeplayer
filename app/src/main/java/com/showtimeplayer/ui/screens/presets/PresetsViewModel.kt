@@ -52,7 +52,7 @@ const val DEFAULT_COUNT_IN_BARS = 2
 const val DEFAULT_VOLUME = 1.0f
 const val MAX_VOLUME = 2.0f
 
-// Upper bound for output-latency click compensation; guards against absurd stream readings.
+// Bounds combined output-latency reporting and the user's timing calibration.
 const val MAX_CLICK_LEAD_MS = 500L
 
 data class SongSettingsState(
@@ -121,8 +121,10 @@ class PresetsViewModel(
     private var wasPlayingBeforeScrub = false
     private var persistSettingsJob: Job? = null
 
-    private val metronomeEngine =
-        (application as com.showtimeplayer.app.PracticeApplication).metronomeEngine
+    private val practiceApplication = application as com.showtimeplayer.app.PracticeApplication
+    private val metronomeEngine = practiceApplication.metronomeEngine
+    private val audioPreferences = practiceApplication.audioPreferences
+    private var latencyAdjustmentMs = 0
     private var metronomeInitialized = false
     private val metronomeJobs = mutableListOf<Job>()
     private val activeStreamIds = mutableSetOf<Int>()
@@ -136,6 +138,9 @@ class PresetsViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            audioPreferences.metronomeLatencyAdjustmentMs.collect { latencyAdjustmentMs = it }
+        }
         viewModelScope.launch {
             songSettingsChangeSignal
                 .collectLatest {
@@ -797,7 +802,8 @@ class PresetsViewModel(
         val rate = playbackRate.value
         val sampleBase = metronomeEngine.sampleCount()
         val timelineBase = playbackPositionMs.value
-        val leadMs = metronomeEngine.latencyMs().toLong().coerceIn(0L, MAX_CLICK_LEAD_MS)
+        val leadMs = (metronomeEngine.latencyMs().toLong() + latencyAdjustmentMs)
+            .coerceIn(-MAX_CLICK_LEAD_MS, MAX_CLICK_LEAD_MS)
 
         val enabledLayers = layers.value.filter { it.layer.enabled }
         for (layer in enabledLayers) {
